@@ -1,3 +1,5 @@
+import itertools
+
 import discrete_morse as dm
 import numpy as np
 import pytest
@@ -29,6 +31,9 @@ ALL_MODELS = [
     lambda: HasseNet(),
     lambda: HasseNet(head="rank"),
     lambda: HasseNet(morse=True, head="morse"),
+    lambda: HasseNet(readout="local"),
+    lambda: HasseNet(head="rank", readout="local"),
+    lambda: HasseNet(morse=True, head="morse", readout="local"),
 ]
 
 
@@ -108,8 +113,10 @@ def test_predictions_do_not_depend_on_cell_order(make, data):
 
 def test_rank_heads_respect_euler_and_morse_inequalities(data):
     b = collate(data)
-    for head, base in [("rank", b.f_vector), ("morse", b.morse_vector)]:
-        model = HasseNet(morse=head == "morse", head=head).eval()
+    for (head, base), readout in itertools.product(
+        [("rank", b.f_vector), ("morse", b.morse_vector)], ["pooled", "local"]
+    ):
+        model = HasseNet(morse=head == "morse", head=head, readout=readout).eval()
         with torch.no_grad():
             p = model(b)
         chi = b.f_vector[:, 0] - b.f_vector[:, 1] + b.f_vector[:, 2]
@@ -122,6 +129,20 @@ def test_head_validation():
         HasseNet(head="morse")
     with pytest.raises(ValueError):
         HasseNet(head="nope")
+    with pytest.raises(ValueError):
+        HasseNet(readout="nope")
+
+
+def test_local_morse_head_ignores_matched_cells(data):
+    """With the local Morse head, s1 <= #critical edges and s2 <= #critical triangles."""
+    b = collate(data)
+    model = HasseNet(morse=True, head="morse", readout="local").eval()
+    with torch.no_grad():
+        p = model(b)
+    s1 = b.morse_vector[:, 0] - p[:, 0]
+    s2 = b.morse_vector[:, 2] - p[:, 2]
+    assert (s1 <= b.morse_vector[:, 1] + 1e-5).all() and (s2 <= b.morse_vector[:, 2] + 1e-5).all()
+    assert (s1 >= 0).all() and (s2 >= 0).all()
 
 
 def test_hassenet_fits_a_small_set(data):
